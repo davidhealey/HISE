@@ -109,6 +109,30 @@ jobs:
       - name: Build HISE
         run: |
           xcodebuild -project "projects/standalone/Builds/MacOSX/HISE Standalone.xcodeproj" -configuration Release ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO
+      # tar keeps the bundle's symlinks and permissions, which upload-artifact would lose.
+      # Not named HISE-* so publish does not pick it up.
+      - name: Archive unsigned app
+        run: tar -cf HISE-app.tar -C projects/standalone/Builds/MacOSX/build/Release HISE.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-app-unsigned
+          path: HISE-app.tar
+          retention-days: 3
+
+  # Separate job so a signing or notarization failure can be retried with
+  # "Re-run failed jobs" without rebuilding HISE.
+  sign_macos:
+    needs: build_macos
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          sparse-checkout: tools/auto_build/HISE.entitlements
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-app-unsigned
       - name: Package, sign and notarize
         env:
           P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -119,9 +143,8 @@ jobs:
           API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
           mkdir dist stage
-          cp -R projects/standalone/Builds/MacOSX/build/Release/HISE.app stage/
-          # free disk space: the DMG needs room for a temporary image
-          rm -rf projects/standalone/Builds/MacOSX/build ~/Library/Developer/Xcode/DerivedData
+          tar -xf HISE-app.tar -C stage
+          rm HISE-app.tar
           df -h /
           sign=false
           if [ -n "$P12" ] && [ -n "$API_KEY" ]; then sign=true; fi
@@ -227,8 +250,8 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [build_windows, build_macos, build_linux]
-    if: ${{ !cancelled() && (needs.build_windows.result == 'success' || needs.build_macos.result == 'success' || needs.build_linux.result == 'success') }}
+    needs: [build_windows, sign_macos, build_linux]
+    if: ${{ !cancelled() && (needs.build_windows.result == 'success' || needs.sign_macos.result == 'success' || needs.build_linux.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
