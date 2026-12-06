@@ -126,6 +126,16 @@ jobs:
           sign=false
           if [ -n "$P12" ] && [ -n "$API_KEY" ]; then sign=true; fi
 
+          # Apple's timestamp server occasionally fails to respond; retry codesign a few times
+          codesign_retry() {
+            for attempt in 1 2 3; do
+              codesign "$@" && return 0
+              echo "codesign attempt $attempt failed, retrying in 30s..."
+              sleep 30
+            done
+            return 1
+          }
+
           if [ "$sign" = true ]; then
             keychain="$RUNNER_TEMP/build.keychain-db"
             echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
@@ -138,7 +148,7 @@ jobs:
             security list-keychains -d user -s "$keychain" login.keychain
             identity=$(security find-identity -v -p codesigning "$keychain" | grep "Developer ID Application" | head -1 | awk -F'"' '{print $2}')
             echo "Signing as: $identity"
-            codesign --force --options runtime --timestamp --entitlements tools/auto_build/HISE.entitlements --sign "$identity" stage/HISE.app
+            codesign_retry --force --options runtime --timestamp --entitlements tools/auto_build/HISE.entitlements --sign "$identity" stage/HISE.app
             codesign --verify --strict --verbose=2 stage/HISE.app
           fi
 
@@ -146,7 +156,7 @@ jobs:
           hdiutil create -volname "HISE" -srcfolder stage -size "$((size * 2 + 200))m" -ov -format UDZO dist/HISE.dmg
 
           if [ "$sign" = true ]; then
-            codesign --force --timestamp --sign "$identity" dist/HISE.dmg
+            codesign_retry --force --timestamp --sign "$identity" dist/HISE.dmg
             result=$(xcrun notarytool submit dist/HISE.dmg --key "$RUNNER_TEMP/key.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER_ID" --wait --output-format json)
             echo "$result"
             status=$(echo "$result" | jq -r .status)
