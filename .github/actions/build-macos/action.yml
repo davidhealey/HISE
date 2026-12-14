@@ -1,0 +1,35 @@
+name: Build HISE for macOS
+description: Builds a universal HISE.app and uploads it unsigned as the macos-app-unsigned artifact. Expects the repo checked out at master.
+runs:
+  using: composite
+  steps:
+    - name: Checkout JUCE
+      shell: bash
+      run: |
+        git submodule update --init JUCE
+        cd JUCE
+        git fetch origin
+        git checkout "$JUCE_BRANCH"
+        git pull origin "$JUCE_BRANCH"
+    - name: Extract SDKs
+      shell: bash
+      run: cd tools/SDK && tar -xf sdk.zip
+    - name: Resave project
+      shell: bash
+      run: |
+        chmod +x "JUCE/projucer/Projucer.app/Contents/MacOS/Projucer"
+        "JUCE/projucer/Projucer.app/Contents/MacOS/Projucer" --resave "projects/standalone/HISE Standalone.jucer"
+    - name: Build HISE
+      shell: bash
+      run: |
+        xcodebuild -project "projects/standalone/Builds/MacOSX/HISE Standalone.xcodeproj" -configuration Release ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO
+    # tar keeps the bundle's symlinks and permissions, which upload-artifact would lose.
+    # Not named HISE-* so publish does not pick it up.
+    - name: Archive unsigned app
+      shell: bash
+      run: tar -cf HISE-app.tar -C projects/standalone/Builds/MacOSX/build/Release HISE.app
+    - uses: actions/upload-artifact@v4
+      with:
+        name: macos-app-unsigned
+        path: HISE-app.tar
+        retention-days: 3
