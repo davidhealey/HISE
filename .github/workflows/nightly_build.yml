@@ -228,6 +228,8 @@ jobs:
       # Must come before checkout: without git, checkout creates no .git folder and the submodule step fails.
       - name: Install dependencies
         run: |
+          # Debian 11 is end of life: its security packages now exist only on archive.debian.org.
+          sed -i 's|deb.debian.org/debian-security|archive.debian.org/debian-security|' /etc/apt/sources.list
           apt-get update
           apt-get -y install build-essential make llvm clang libfreetype6-dev libx11-dev libxinerama-dev \
             libxrandr-dev libxcursor-dev mesa-common-dev libasound2-dev freeglut3-dev libxcomposite-dev \
