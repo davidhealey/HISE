@@ -221,8 +221,21 @@ jobs:
   build_linux:
     needs: check
     if: needs.check.outputs.changed == 'true' && contains(fromJSON('["all","linux"]'), github.event.inputs.platform || 'all')
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
+    # Debian 11 has glibc 2.31, so the binaries also run on anything newer.
+    container: debian:11
     steps:
+      # Must come before checkout: without git, checkout creates no .git folder and the submodule step fails.
+      - name: Install dependencies
+        run: |
+          # Debian 11 is end of life: its security packages now exist only on archive.debian.org.
+          sed -i 's|deb.debian.org/debian-security|archive.debian.org/debian-security|' /etc/apt/sources.list
+          apt-get update
+          apt-get -y install build-essential make llvm clang libfreetype6-dev libx11-dev libxinerama-dev \
+            libxrandr-dev libxcursor-dev mesa-common-dev libasound2-dev freeglut3-dev libxcomposite-dev \
+            libcurl4-gnutls-dev libgtk-3-dev libjack-jackd2-dev libwebkit2gtk-4.0-dev libpthread-stubs0-dev ladspa-sdk \
+            libfftw3-dev unzip git ca-certificates binutils
+          git config --global --add safe.directory '*'
       - uses: actions/checkout@v4
         with:
           ref: master
@@ -234,13 +247,6 @@ jobs:
           git fetch origin
           git checkout "$JUCE_BRANCH"
           git pull origin "$JUCE_BRANCH"
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get -y install build-essential make llvm clang libfreetype6-dev libx11-dev libxinerama-dev \
-            libxrandr-dev libxcursor-dev mesa-common-dev libasound2-dev freeglut3-dev libxcomposite-dev \
-            libcurl4-gnutls-dev libgtk-3-dev libjack-jackd2-dev libwebkit2gtk-4.0-dev libpthread-stubs0-dev ladspa-sdk \
-            libfftw3-dev unzip
       - name: Extract SDKs
         run: cd tools/SDK && unzip -q sdk.zip
       - name: Build Projucer
@@ -259,10 +265,23 @@ jobs:
         run: |
           mkdir dist
           cp projects/standalone/Builds/LinuxMakefile/build/HISE dist/HISE
+          cp JUCE/extras/Projucer/Builds/LinuxMakefile/build/Projucer dist/Projucer-linux-x64
+      - name: Verify glibc requirement
+        shell: bash
+        run: |
+          max=2.31
+          for f in dist/HISE dist/Projucer-linux-x64; do
+            needed=$(objdump -T "$f" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/GLIBC_//' | sort -V | tail -n 1)
+            echo "$f needs glibc $needed"
+            if [ "$(printf '%s\n' "$needed" "$max" | sort -V | tail -n 1)" != "$max" ]; then
+              echo "::error::$f needs glibc $needed, newer than $max"
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: HISE-linux-x64
-          path: dist/HISE
+          path: dist/
           retention-days: 14
 
   publish:
