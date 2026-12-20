@@ -1,16 +1,11 @@
 name: Build HISE for macOS
-description: Builds a universal HISE.app and uploads it unsigned as the macos-app-unsigned artifact. Expects the repo checked out at master.
+description: Builds a universal HISE.app and uploads it unsigned as the macos-app-unsigned artifact. Expects the repo to be checked out.
 runs:
   using: composite
   steps:
     - name: Checkout JUCE
       shell: bash
-      run: |
-        git submodule update --init JUCE
-        cd JUCE
-        git fetch origin
-        git checkout "$JUCE_BRANCH"
-        git pull origin "$JUCE_BRANCH"
+      run: git submodule update --init JUCE
     - name: Extract SDKs
       shell: bash
       run: cd tools/SDK && tar -xf sdk.zip

@@ -20,23 +20,28 @@ on:
           - macos
           - linux
 
-env:
-  JUCE_BRANCH: juce6
-
 jobs:
   check:
     runs-on: ubuntu-latest
     outputs:
       changed: ${{ steps.detect.outputs.changed }}
+      # The commit every other job builds and publishes, so a push during the run cannot mix versions.
+      sha: ${{ steps.detect.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: master
       - id: detect
         run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # Empty if the tag does not exist. For an annotated tag the peeled ^{} line comes last.
+          refs=$(git ls-remote origin refs/tags/nightly 'refs/tags/nightly^{}')
+          nightly=$(echo "$refs" | tail -n 1 | cut -f1)
+          echo "master: $sha, nightly: ${nightly:-none}"
           if [ "${{ github.event.inputs.force }}" = "true" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
-          elif [ -n "$(git log --since='24 hours ago' --format=%H -n 1)" ]; then
+          elif [ "$sha" != "$nightly" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -49,16 +54,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: master
+          ref: ${{ needs.check.outputs.sha }}
           submodules: false
       - name: Checkout JUCE
         shell: bash
-        run: |
-          git submodule update --init JUCE
-          cd JUCE
-          git fetch origin
-          git checkout "$JUCE_BRANCH"
-          git pull origin "$JUCE_BRANCH"
+        run: git submodule update --init JUCE
       - name: Extract SDKs
         shell: pwsh
         run: Expand-Archive -Path tools/SDK/sdk.zip -DestinationPath tools/SDK -Force
@@ -91,7 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: master
+          ref: ${{ needs.check.outputs.sha }}
           submodules: false
       - uses: ./.github/actions/build-macos
 
@@ -123,27 +123,27 @@ jobs:
   # Fallback when the Intel build did not succeed, usually because no Intel runner was
   # available. Also runs after a real build failure on Intel, which then fails again on Arm.
   build_macos_arm:
-    needs: watch_macos
+    needs: [check, watch_macos]
     if: needs.watch_macos.outputs.intel != 'success'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: master
+          ref: ${{ needs.check.outputs.sha }}
           submodules: false
       - uses: ./.github/actions/build-macos
 
   # Separate job so a signing or notarization failure can be retried with
   # "Re-run failed jobs" without rebuilding HISE.
   sign_macos:
-    needs: [watch_macos, build_macos_arm]
+    needs: [check, watch_macos, build_macos_arm]
     if: ${{ !cancelled() && (needs.watch_macos.outputs.intel == 'success' || needs.build_macos_arm.result == 'success') }}
     # Sign on the runner type that was available for the build.
     runs-on: ${{ needs.watch_macos.outputs.intel == 'success' && 'macos-15-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: master
+          ref: ${{ needs.check.outputs.sha }}
           sparse-checkout: tools/auto_build/HISE.entitlements
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
@@ -238,15 +238,10 @@ jobs:
           git config --global --add safe.directory '*'
       - uses: actions/checkout@v4
         with:
-          ref: master
+          ref: ${{ needs.check.outputs.sha }}
           submodules: false
       - name: Checkout JUCE
-        run: |
-          git submodule update --init JUCE
-          cd JUCE
-          git fetch origin
-          git checkout "$JUCE_BRANCH"
-          git pull origin "$JUCE_BRANCH"
+        run: git submodule update --init JUCE
       - name: Extract SDKs
         run: cd tools/SDK && unzip -q sdk.zip
       - name: Build Projucer
@@ -285,13 +280,16 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [build_windows, sign_macos, build_linux]
-    if: ${{ !cancelled() && (needs.build_windows.result == 'success' || needs.sign_macos.result == 'success' || needs.build_linux.result == 'success') }}
+    needs: [check, build_windows, sign_macos, build_linux]
+    # All platforms or nothing: the nightly tag must match every published app.
+    # !cancelled() is needed because a skipped macOS job would otherwise skip this one.
+    if: ${{ !cancelled() && needs.build_windows.result == 'success' && needs.sign_macos.result == 'success' && needs.build_linux.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      SHA: ${{ needs.check.outputs.sha }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -300,10 +298,12 @@ jobs:
           path: dist
       - name: Publish to the nightly release
         run: |
-          gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create nightly --repo "$GITHUB_REPOSITORY" --prerelease --title "Nightly build" \
-              --notes "Latest nightly build of master" --target master
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" -f sha="$sha" -F force=true
-          gh release edit nightly --repo "$GITHUB_REPOSITORY" --notes "Nightly build of master at $sha ($(date -u +%Y-%m-%d))"
-          gh release upload nightly dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          # Upload first: if it fails, the tag stays put and the next nightly tries again.
+          if gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload nightly dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create nightly dist/* --repo "$GITHUB_REPOSITORY" --prerelease --title "Nightly build" \
+              --notes "Latest nightly build of master" --target "$SHA"
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" -f sha="$SHA" -F force=true
+          gh release edit nightly --repo "$GITHUB_REPOSITORY" --notes "Nightly build of master at $SHA ($(date -u +%Y-%m-%d))"
