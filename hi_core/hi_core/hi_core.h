@@ -104,6 +104,7 @@
 
 #include "MiscComponents.h"
 #include "StandaloneProcessor.h"
+#include "CommandLineRenderer.h"
 
 #include "ProjectDocumentation.h"
 

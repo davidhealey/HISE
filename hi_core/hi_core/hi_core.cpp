@@ -77,6 +77,7 @@
 #include "MacroControlledComponents.cpp"
 #include "MacroControlBroadcaster.cpp"
 #include "StandaloneProcessor.cpp"
+#include "CommandLineRenderer.cpp"
 #include "ProjectDocumentation.cpp"
 
 

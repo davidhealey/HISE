@@ -646,6 +646,28 @@ const String FrontendStandaloneApplication::getApplicationVersion()
 	return FrontendHandler::getVersionString();
 }
 
+void FrontendStandaloneApplication::initialise(const String& /*commandLine*/)
+{
+#if HISE_INCLUDE_COMMAND_LINE_RENDERER
+	auto args = getCommandLineParameterArray();
+
+	if (CommandLineRenderOptions::isRenderCommand(args))
+	{
+		CommandLineRenderOptions options;
+		auto r = CommandLineRenderOptions::parse(args, File::getCurrentWorkingDirectory(), options);
+
+		if (r.wasOk())
+			renderJob = std::make_unique<CommandLineRenderJob>(options);
+		else
+			CommandLineRenderJob::quitWithError(r.getErrorMessage() + "\n\n" + CommandLineRenderOptions::getUsage(getApplicationName()));
+
+		return;
+	}
+#endif
+
+	mainWindow = new MainWindow(getApplicationName());
+}
+
 void FrontendStandaloneApplication::AudioWrapper::init()
 {
 	LOG_START("Initialising Standalone Wrapper");

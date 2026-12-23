@@ -110,6 +110,15 @@ If true, then this will use some additional features for the standalone app (pop
 #define IS_STANDALONE_APP 0
 #endif
 
+/** Config: HISE_INCLUDE_COMMAND_LINE_RENDERER
+
+If true, the exported standalone app can render a MIDI file to a WAV file without opening its interface.
+Start it with `--render` to see the options.
+*/
+#ifndef HISE_INCLUDE_COMMAND_LINE_RENDERER
+#define HISE_INCLUDE_COMMAND_LINE_RENDERER 0
+#endif
+
 /** Config: DONT_CREATE_USER_PRESET_FOLDER
 
 Set this to 1 to disable the creation of the User Presets folder at init (i.e. for non-audio related app)

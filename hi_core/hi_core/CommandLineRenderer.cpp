@@ -1,0 +1,354 @@
+/*  ===========================================================================
+*
+*   This file is part of HISE.
+*   Copyright 2016 Christoph Hart
+*
+*   HISE is free software: you can redistribute it and/or modify
+*   it under the terms of the GNU General Public License as published by
+*   the Free Software Foundation, either version 3 of the License, or
+*   (at your option) any later version.
+*
+*   HISE is distributed in the hope that it will be useful,
+*   but WITHOUT ANY WARRANTY; without even the implied warranty of
+*   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+*   GNU General Public License for more details.
+*
+*   You should have received a copy of the GNU General Public License
+*   along with HISE.  If not, see <http://www.gnu.org/licenses/>.
+*
+*   Commercial licenses for using HISE in an closed source project are
+*   available on request. Please visit the project's website to get more
+*   information about commercial licensing:
+*
+*   http://www.hise.audio/
+*
+*   HISE is based on the JUCE library,
+*   which must be separately licensed for closed source applications:
+*
+*   http://www.juce.com
+*
+*   ===========================================================================
+*/
+
+#if HISE_INCLUDE_COMMAND_LINE_RENDERER || HI_RUN_UNIT_TESTS
+
+namespace hise { using namespace juce;
+
+namespace CommandLineRenderHelpers
+{
+static bool parseNumber(const String& text, double& value)
+{
+	if (text.isEmpty() || !text.containsOnly("0123456789.") || !text.containsAnyOf("0123456789"))
+		return false;
+
+	if (text.indexOfChar('.') != text.lastIndexOfChar('.'))
+		return false;
+
+	value = text.getDoubleValue();
+	return true;
+}
+}
+
+bool CommandLineRenderOptions::isRenderCommand(const StringArray& args)
+{
+	return args.contains("--render");
+}
+
+String CommandLineRenderOptions::getUsage(const String& appName)
+{
+	String s;
+
+	s << "Usage: " << appName << " --render --midi FILE --wav FILE [OPTIONS]\n\n";
+	s << "Renders a MIDI file to a WAV file without opening the interface.\n\n";
+	s << "  --library NAME      the library to load\n";
+	s << "  --preset NAME       the user preset to load\n";
+	s << "  --midi FILE         the MIDI file to render\n";
+	s << "  --wav FILE          the output file, replaced if it exists\n";
+	s << "  --tail SECONDS      the time to render after the end of the MIDI file (default 2)\n";
+	s << "  --sample-rate HZ    the sample rate (default 44100)\n";
+	s << "  --block-size SIZE   the processing block size in samples (default 512)\n";
+
+	return s;
+}
+
+Result CommandLineRenderOptions::parse(const StringArray& args, const File& workingDirectory, CommandLineRenderOptions& options)
+{
+	const StringArray names = { "--library", "--preset", "--midi", "--wav", "--tail", "--sample-rate", "--block-size" };
+
+	StringPairArray values(false);
+
+	for (int i = 0; i < args.size(); i++)
+	{
+		auto name = args[i];
+
+		if (name == "--render")
+			continue;
+
+		if (!names.contains(name))
+			return Result::fail("Unknown argument: " + name);
+
+		if (values.containsKey(name))
+			return Result::fail(name + " is used more than once");
+
+		if (i + 1 >= args.size() || args[i + 1].isEmpty() || args[i + 1].startsWith("--"))
+			return Result::fail(name + " needs a value");
+
+		values.set(name, args[++i]);
+	}
+
+	for (auto required : { "--midi", "--wav" })
+	{
+		if (!values.containsKey(required))
+			return Result::fail(String(required) + " is missing");
+	}
+
+	options.library = values["--library"];
+	options.preset = values["--preset"];
+	options.midiFile = workingDirectory.getChildFile(values["--midi"]);
+	options.wavFile = workingDirectory.getChildFile(values["--wav"]);
+
+	if (!options.midiFile.existsAsFile())
+		return Result::fail("The MIDI file " + options.midiFile.getFullPathName() + " can't be found");
+
+	if (options.wavFile.isDirectory())
+		return Result::fail(options.wavFile.getFullPathName() + " is a folder");
+
+	if (options.wavFile == options.midiFile)
+		return Result::fail("--midi and --wav must be different files");
+
+	if (!options.wavFile.getParentDirectory().isDirectory())
+		return Result::fail("The folder " + options.wavFile.getParentDirectory().getFullPathName() + " can't be found");
+
+	if (values.containsKey("--tail"))
+	{
+		if (!CommandLineRenderHelpers::parseNumber(values["--tail"], options.tailSeconds) || options.tailSeconds > 3600.0)
+			return Result::fail("--tail must be a number between 0 and 3600");
+	}
+
+	if (values.containsKey("--sample-rate"))
+	{
+		if (!CommandLineRenderHelpers::parseNumber(values["--sample-rate"], options.sampleRate) ||
+			options.sampleRate < 8000.0 || options.sampleRate > 384000.0)
+			return Result::fail("--sample-rate must be a number between 8000 and 384000");
+	}
+
+	if (values.containsKey("--block-size"))
+	{
+		double blockSize = 0.0;
+
+		if (!CommandLineRenderHelpers::parseNumber(values["--block-size"], blockSize) ||
+			blockSize < 16.0 || blockSize > (double)HISE_MAX_PROCESSING_BLOCKSIZE ||
+			blockSize != std::floor(blockSize) || (int)blockSize % HISE_EVENT_RASTER != 0)
+		{
+			return Result::fail("--block-size must be a multiple of " + String(HISE_EVENT_RASTER) + " between 16 and " +
+								String(HISE_MAX_PROCESSING_BLOCKSIZE));
+		}
+
+		options.blockSize = (int)blockSize;
+	}
+
+	return Result::ok();
+}
+
+Result CommandLineRenderOptions::findPreset(const File& presetRoot, const String& name, File& presetFile)
+{
+	auto cleanName = name.replaceCharacter('\\', '/');
+
+	if (cleanName.endsWithIgnoreCase(".preset"))
+		cleanName = cleanName.dropLastCharacters(7);
+
+	auto allPresets = presetRoot.findChildFiles(File::findFiles, true, "*.preset");
+	allPresets.sort();
+
+	Array<File> matches;
+	StringArray matchingPaths;
+
+	for (const auto& f : allPresets)
+	{
+		auto path = f.getRelativePathFrom(presetRoot).replaceCharacter('\\', '/').dropLastCharacters(7);
+
+		if (path.equalsIgnoreCase(cleanName))
+		{
+			presetFile = f;
+			return Result::ok();
+		}
+
+		if (f.getFileNameWithoutExtension().equalsIgnoreCase(cleanName))
+		{
+			matches.add(f);
+			matchingPaths.add(path);
+		}
+	}
+
+	if (matches.isEmpty())
+		return Result::fail("The preset " + name + " can't be found");
+
+	if (matches.size() > 1)
+		return Result::fail("There is more than one preset called " + name + ". Use one of these: " + matchingPaths.joinIntoString(", "));
+
+	presetFile = matches.getFirst();
+	return Result::ok();
+}
+
+Result MidiRenderSequence::load(const File& midiFile, double sampleRate, MidiRenderSequence& sequence)
+{
+	FileInputStream fis(midiFile);
+	MidiFile content;
+
+	if (!fis.openedOk() || !content.readFrom(fis))
+		return Result::fail(midiFile.getFullPathName() + " is not a valid MIDI file");
+
+	content.convertTimestampTicksToSeconds();
+
+	auto lengthInSamples = std::ceil(content.getLastTimestamp() * sampleRate);
+
+	// Leaves headroom for the longest tail, as the renderer uses 32 bit sample positions
+	if (lengthInSamples > (double)(std::numeric_limits<int>::max() / 2))
+		return Result::fail(midiFile.getFullPathName() + " is too long");
+
+	sequence.events.clear();
+	sequence.tempoChanges.clear();
+	sequence.numSamples = (int)lengthInSamples;
+
+	MidiMessageSequence allTracks;
+
+	for (int i = 0; i < content.getNumTracks(); i++)
+		allTracks.addSequence(*content.getTrack(i), 0.0);
+
+	bool hasNotes = false;
+
+	for (auto e : allTracks)
+	{
+		auto position = roundToInt(e->message.getTimeStamp() * sampleRate);
+
+		if (e->message.isTempoMetaEvent())
+		{
+			auto secondsPerQuarter = e->message.getTempoSecondsPerQuarterNote();
+
+			if (secondsPerQuarter > 0.0)
+				sequence.tempoChanges.add({ position, 60.0 / secondsPerQuarter });
+
+			continue;
+		}
+
+		if (e->message.isMetaEvent() || e->message.isSysEx())
+			continue;
+
+		HiseEvent event(e->message);
+
+		if (event.isEmpty())
+			continue;
+
+		event.setTimeStamp(position);
+		sequence.events.add(event);
+		hasNotes |= event.isNoteOn();
+	}
+
+	if (!hasNotes)
+		return Result::fail(midiFile.getFullPathName() + " contains no notes");
+
+	return Result::ok();
+}
+
+double MidiRenderSequence::getTempoAt(int samplePosition) const
+{
+	// The default tempo of a MIDI file without a tempo event
+	double bpm = 120.0;
+
+	for (const auto& t : tempoChanges)
+	{
+		if (t.samplePosition > samplePosition)
+			break;
+
+		bpm = t.bpm;
+	}
+
+	return bpm;
+}
+
+MidiFileRenderer::MidiFileRenderer(MainController* mc, const MidiRenderSequence& sequence_, const CommandLineRenderOptions& options):
+	AudioRendererBase(mc),
+	sequence(sequence_),
+	targetFile(options.wavFile),
+	sampleRate(options.sampleRate),
+	previousTempo(dynamic_cast<GlobalSettingManager*>(mc)->globalBPM),
+	result(Result::ok())
+{
+	for (const auto& e : sequence.events)
+	{
+		if (eventBuffers.isEmpty() || eventBuffers.getLast()->getNumUsed() == HISE_EVENT_BUFFER_SIZE)
+			eventBuffers.add(new HiseEventBuffer());
+
+		eventBuffers.getLast()->addEvent(e);
+	}
+
+	sendArtificialTransportMessages = true;
+	numTailSamples = sequence.numSamples - sequence.events.getLast().getTimeStamp() + roundToInt(options.tailSeconds * sampleRate);
+
+	initAfterFillingEventBuffer();
+}
+
+MidiFileRenderer::~MidiFileRenderer()
+{
+	stopThread(1000);
+	dynamic_cast<GlobalSettingManager*>(getMainController())->globalBPM = previousTempo;
+}
+
+void MidiFileRenderer::prepareChunk(int startSample)
+{
+	// The export ignores the host tempo, so the tempo map has to replace the internal one
+	dynamic_cast<GlobalSettingManager*>(getMainController())->globalBPM = sequence.getTempoAt(startSample);
+}
+
+void MidiFileRenderer::callUpdateCallback(bool isFinished, double /*progress*/)
+{
+	if (!isFinished)
+		return;
+
+	result = writeFile();
+	finished.store(true);
+}
+
+Result MidiFileRenderer::writeFile() const
+{
+	const int numChannels = jmin(2, channels.size());
+	const int numSamples = channels.isEmpty() ? 0 : channels.getFirst()->size;
+
+	if (numSamples == 0)
+		return Result::fail("There is nothing to render");
+
+	// Keeps an existing file until the new one is complete
+	TemporaryFile tempFile(targetFile);
+
+	{
+		auto fos = std::make_unique<FileOutputStream>(tempFile.getFile());
+
+		if (!fos->openedOk())
+			return Result::fail("Can't write to " + targetFile.getFullPathName());
+
+		WavAudioFormat format;
+		std::unique_ptr<AudioFormatWriter> writer(format.createWriterFor(fos.get(), sampleRate, (unsigned int)numChannels, 24, {}, 0));
+
+		if (writer == nullptr)
+			return Result::fail("Can't create a WAV file with a sample rate of " + String(sampleRate));
+
+		fos.release();
+
+		const float* data[2] = { nullptr, nullptr };
+
+		for (int i = 0; i < numChannels; i++)
+			data[i] = channels[i]->buffer.getReadPointer(0);
+
+		if (!writer->writeFromFloatArrays(data, numChannels, numSamples))
+			return Result::fail("Error writing " + targetFile.getFullPathName());
+	}
+
+	if (!tempFile.overwriteTargetFileWithTemporary())
+		return Result::fail("Can't write to " + targetFile.getFullPathName());
+
+	return Result::ok();
+}
+
+} // namespace hise
+
+#endif

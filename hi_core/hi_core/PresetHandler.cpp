@@ -699,8 +699,21 @@ String PresetHandler::getCustomName(const String &typeName, const String& thisMe
 
 };
 
+static std::atomic<bool> printMessagesInsteadOfWindow { false };
+
+void PresetHandler::setPrintMessages(bool shouldPrintMessages)
+{
+	printMessagesInsteadOfWindow.store(shouldPrintMessages);
+}
+
 bool PresetHandler::showYesNoWindow(const String &title, const String &message, PresetHandler::IconType type)
 {
+	if (printMessagesInsteadOfWindow.load())
+	{
+		std::cerr << title << ": " << message << std::endl;
+		return false;
+	}
+
 #if HISE_HEADLESS
 		return true;
 #endif
@@ -753,6 +766,12 @@ bool PresetHandler::showYesNoWindowIfMessageThread(const String &title, const St
 
 void PresetHandler::showMessageWindow(const String &title, const String &message, PresetHandler::IconType type)
 {
+	if (printMessagesInsteadOfWindow.load())
+	{
+		std::cerr << title << ": " << message << std::endl;
+		return;
+	}
+
 #if HISE_HEADLESS
 	return;
 #endif
