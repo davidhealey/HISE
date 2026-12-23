@@ -56,6 +56,7 @@ public:
 		testPresetLookup();
 		testTempoMap();
 		testTracksAreMerged();
+		testDenseEvents();
 		testInvalidMidiFiles();
 		testRender();
 
@@ -64,11 +65,11 @@ public:
 
 private:
 
-	static constexpr int TicksPerQuarter = 480;
+	static constexpr int kTicksPerQuarter = 480;
 
 	static MidiMessage at(MidiMessage m, double quarters)
 	{
-		m.setTimeStamp(quarters * TicksPerQuarter);
+		m.setTimeStamp(quarters * kTicksPerQuarter);
 		return m;
 	}
 
@@ -80,7 +81,7 @@ private:
 	File writeMidiFile(const String& name, const Array<MidiMessageSequence>& tracks)
 	{
 		MidiFile content;
-		content.setTicksPerQuarterNote(TicksPerQuarter);
+		content.setTicksPerQuarterNote(kTicksPerQuarter);
 
 		for (const auto& t : tracks)
 			content.addTrack(t);
@@ -128,7 +129,8 @@ private:
 
 		{
 			CommandLineRenderOptions options;
-			auto r = CommandLineRenderOptions::parse({ "--render", "--midi", "my song.mid", "--wav", "out.wav" }, root, options);
+			const StringArray args = { "--render", "--midi", "my song.mid", "--wav", "out.wav" };
+			auto r = CommandLineRenderOptions::parse(args, root, options);
 
 			expect(r.wasOk(), r.getErrorMessage());
 			expect(options.midiFile == midi);
@@ -142,9 +144,10 @@ private:
 
 		{
 			CommandLineRenderOptions options;
-			auto r = CommandLineRenderOptions::parse({ "--render", "--library", "Bell and Bone", "--preset", "Trumpet",
-													   "--midi", midi.getFullPathName(), "--wav", "out.wav", "--tail", "0.5",
-													   "--sample-rate", "48000", "--block-size", "256" }, root, options);
+			const StringArray args = { "--render", "--library", "Bell and Bone", "--preset", "Trumpet",
+									   "--midi", midi.getFullPathName(), "--wav", "out.wav", "--tail", "0.5",
+									   "--sample-rate", "48000", "--block-size", "256" };
+			auto r = CommandLineRenderOptions::parse(args, root, options);
 
 			expect(r.wasOk(), r.getErrorMessage());
 			expectEquals(options.library, String("Bell and Bone"));
@@ -291,6 +294,34 @@ private:
 		expectEquals((int)s.events[2].getTimeStamp(), 24000);
 	}
 
+	/** Setup: 300 controllers and a note at the same position, followed by a later note
+	 *  Scenario: The number of events per block is limited to 128
+	 *  Expected: The excess events move to the next blocks in order, the later note stays in place
+	 */
+	void testDenseEvents()
+	{
+		beginTest("Dense events");
+
+		MidiRenderSequence s;
+
+		for (int i = 0; i < 300; i++)
+			s.events.add(HiseEvent(HiseEvent::Type::Controller, (uint8)(i % 100), (uint8)(i % 128), 1));
+
+		s.events.add(HiseEvent(HiseEvent::Type::NoteOn, 60, 100, 1));
+		s.events.add(HiseEvent(HiseEvent::Type::NoteOff, 60, 0, 1));
+		s.events.getReference(301).setTimeStamp(5000);
+
+		s.limitEventsPerBlock(512, 128);
+
+		expectEquals(s.events.size(), 302);
+		expectEquals((int)s.events[127].getTimeStamp(), 0);
+		expectEquals((int)s.events[128].getTimeStamp(), 512);
+		expectEquals((int)s.events[256].getTimeStamp(), 1024);
+		expectEquals((int)s.events[300].getTimeStamp(), 1024);
+		expect(s.events[300].isNoteOn());
+		expectEquals((int)s.events[301].getTimeStamp(), 5000);
+	}
+
 	/** Setup: A text file and a MIDI file without notes
 	 *  Scenario: The files are loaded
 	 *  Expected: Both fail with an error message
@@ -377,7 +408,8 @@ private:
 			expectEquals(gm->globalBPM, previousTempo);
 
 			WavAudioFormat format;
-			std::unique_ptr<AudioFormatReader> reader(format.createReaderFor(new FileInputStream(options.wavFile), true));
+			auto stream = new FileInputStream(options.wavFile);
+			std::unique_ptr<AudioFormatReader> reader(format.createReaderFor(stream, true));
 
 			expect(reader != nullptr, "The WAV file can't be read");
 

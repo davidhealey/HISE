@@ -42,8 +42,6 @@ namespace hise { using namespace juce;
 	The audio callback starts after everything is loaded. Until then the KillStateHandler executes all
 	loading functions directly on the message thread, so it can't access modules or script components
 	that are being deleted by the loading thread.
-
-	Scripts can still defer tasks to other threads, so this polls the loading state before each step.
 */
 class CommandLineRenderJob : public Timer,
 							 public ExpansionHandler::Listener,
@@ -73,7 +71,11 @@ private:
 	};
 
 	void timerCallback() override;
+
+	/** Called on the thread that causes the error. */
 	void logMessage(const String& message, bool isCritical) override;
+
+	/** Called on the message thread. */
 	void overlayMessageSent(int state, const String& message) override;
 
 	Result performStep();
@@ -95,7 +97,8 @@ private:
 	std::unique_ptr<SilentAudioThread> audioThread;
 	std::unique_ptr<MidiFileRenderer> renderer;
 
-	Step nextStep = Step::LoadLibrary;
+	std::atomic<Step> nextStep { Step::LoadLibrary };
+	uint32 audioStartTime = 0;
 	int numIdleCallbacks = 0;
 
 	CriticalSection errorLock;

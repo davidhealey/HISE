@@ -659,7 +659,8 @@ void FrontendStandaloneApplication::initialise(const String& /*commandLine*/)
 		if (r.wasOk())
 			renderJob = std::make_unique<CommandLineRenderJob>(options);
 		else
-			CommandLineRenderJob::quitWithError(r.getErrorMessage() + "\n\n" + CommandLineRenderOptions::getUsage(getApplicationName()));
+			CommandLineRenderJob::quitWithError(r.getErrorMessage() + "\n\n" +
+												CommandLineRenderOptions::getUsage(getApplicationName()));
 
 		return;
 	}

@@ -36,7 +36,7 @@ namespace hise { using namespace juce;
 
 namespace CommandLineRenderHelpers
 {
-static bool parseNumber(const String& text, double& value)
+static bool parseNumber(const String& text, double min, double max, double& value)
 {
 	if (text.isEmpty() || !text.containsOnly("0123456789.") || !text.containsAnyOf("0123456789"))
 		return false;
@@ -45,7 +45,7 @@ static bool parseNumber(const String& text, double& value)
 		return false;
 
 	value = text.getDoubleValue();
-	return true;
+	return value >= min && value <= max;
 }
 }
 
@@ -71,7 +71,8 @@ String CommandLineRenderOptions::getUsage(const String& appName)
 	return s;
 }
 
-Result CommandLineRenderOptions::parse(const StringArray& args, const File& workingDirectory, CommandLineRenderOptions& options)
+Result CommandLineRenderOptions::parse(const StringArray& args, const File& workingDirectory,
+									   CommandLineRenderOptions& options)
 {
 	const StringArray names = { "--library", "--preset", "--midi", "--wav", "--tail", "--sample-rate", "--block-size" };
 
@@ -121,27 +122,26 @@ Result CommandLineRenderOptions::parse(const StringArray& args, const File& work
 
 	if (values.containsKey("--tail"))
 	{
-		if (!CommandLineRenderHelpers::parseNumber(values["--tail"], options.tailSeconds) || options.tailSeconds > 3600.0)
+		if (!CommandLineRenderHelpers::parseNumber(values["--tail"], 0.0, 3600.0, options.tailSeconds))
 			return Result::fail("--tail must be a number between 0 and 3600");
 	}
 
 	if (values.containsKey("--sample-rate"))
 	{
-		if (!CommandLineRenderHelpers::parseNumber(values["--sample-rate"], options.sampleRate) ||
-			options.sampleRate < 8000.0 || options.sampleRate > 384000.0)
+		if (!CommandLineRenderHelpers::parseNumber(values["--sample-rate"], 8000.0, 384000.0, options.sampleRate))
 			return Result::fail("--sample-rate must be a number between 8000 and 384000");
 	}
 
 	if (values.containsKey("--block-size"))
 	{
+		const double max = (double)HISE_MAX_PROCESSING_BLOCKSIZE;
 		double blockSize = 0.0;
 
-		if (!CommandLineRenderHelpers::parseNumber(values["--block-size"], blockSize) ||
-			blockSize < 16.0 || blockSize > (double)HISE_MAX_PROCESSING_BLOCKSIZE ||
+		if (!CommandLineRenderHelpers::parseNumber(values["--block-size"], 16.0, max, blockSize) ||
 			blockSize != std::floor(blockSize) || (int)blockSize % HISE_EVENT_RASTER != 0)
 		{
-			return Result::fail("--block-size must be a multiple of " + String(HISE_EVENT_RASTER) + " between 16 and " +
-								String(HISE_MAX_PROCESSING_BLOCKSIZE));
+			return Result::fail("--block-size must be a multiple of " + String(HISE_EVENT_RASTER) +
+								" between 16 and " + String(HISE_MAX_PROCESSING_BLOCKSIZE));
 		}
 
 		options.blockSize = (int)blockSize;
@@ -184,7 +184,10 @@ Result CommandLineRenderOptions::findPreset(const File& presetRoot, const String
 		return Result::fail("The preset " + name + " can't be found");
 
 	if (matches.size() > 1)
-		return Result::fail("There is more than one preset called " + name + ". Use one of these: " + matchingPaths.joinIntoString(", "));
+	{
+		return Result::fail("There is more than one preset called " + name + ". Use one of these: " +
+							matchingPaths.joinIntoString(", "));
+	}
 
 	presetFile = matches.getFirst();
 	return Result::ok();
@@ -203,7 +206,7 @@ Result MidiRenderSequence::load(const File& midiFile, double sampleRate, MidiRen
 	auto lengthInSamples = std::ceil(content.getLastTimestamp() * sampleRate);
 
 	// Leaves headroom for the longest tail, as the renderer uses 32 bit sample positions
-	if (lengthInSamples > (double)(std::numeric_limits<int>::max() / 2))
+	if (lengthInSamples > (double)(std::numeric_limits<int>::max() / 4))
 		return Result::fail(midiFile.getFullPathName() + " is too long");
 
 	sequence.events.clear();
@@ -266,14 +269,42 @@ double MidiRenderSequence::getTempoAt(int samplePosition) const
 	return bpm;
 }
 
-MidiFileRenderer::MidiFileRenderer(MainController* mc, const MidiRenderSequence& sequence_, const CommandLineRenderOptions& options):
+void MidiRenderSequence::limitEventsPerBlock(int blockSize, int maxEventsPerBlock)
+{
+	int currentBlock = -1;
+	int numInBlock = 0;
+
+	for (auto& e : events)
+	{
+		auto block = jmax(currentBlock, (int)e.getTimeStamp() / blockSize);
+
+		if (block == currentBlock && numInBlock == maxEventsPerBlock)
+			block++;
+
+		if (block != currentBlock)
+		{
+			currentBlock = block;
+			numInBlock = 0;
+		}
+
+		e.setTimeStamp(jmax((int)e.getTimeStamp(), block * blockSize));
+		numInBlock++;
+	}
+}
+
+MidiFileRenderer::MidiFileRenderer(MainController* mc, const MidiRenderSequence& sequence_,
+								   const CommandLineRenderOptions& options):
 	AudioRendererBase(mc),
+	settings(*dynamic_cast<GlobalSettingManager*>(mc)),
 	sequence(sequence_),
 	targetFile(options.wavFile),
 	sampleRate(options.sampleRate),
-	previousTempo(dynamic_cast<GlobalSettingManager*>(mc)->globalBPM),
+	previousTempo(settings.globalBPM),
 	result(Result::ok())
 {
+	// Event buffers drop everything above their size, so leave some room for events from scripts
+	sequence.limitEventsPerBlock(options.blockSize, HISE_EVENT_BUFFER_SIZE / 2);
+
 	for (const auto& e : sequence.events)
 	{
 		if (eventBuffers.isEmpty() || eventBuffers.getLast()->getNumUsed() == HISE_EVENT_BUFFER_SIZE)
@@ -283,7 +314,9 @@ MidiFileRenderer::MidiFileRenderer(MainController* mc, const MidiRenderSequence&
 	}
 
 	sendArtificialTransportMessages = true;
-	numTailSamples = sequence.numSamples - sequence.events.getLast().getTimeStamp() + roundToInt(options.tailSeconds * sampleRate);
+
+	auto totalLength = sequence.numSamples + roundToInt(options.tailSeconds * sampleRate);
+	numTailSamples = jmax(0, totalLength - (int)sequence.events.getLast().getTimeStamp());
 
 	initAfterFillingEventBuffer();
 }
@@ -291,13 +324,13 @@ MidiFileRenderer::MidiFileRenderer(MainController* mc, const MidiRenderSequence&
 MidiFileRenderer::~MidiFileRenderer()
 {
 	stopThread(1000);
-	dynamic_cast<GlobalSettingManager*>(getMainController())->globalBPM = previousTempo;
+	settings.globalBPM = previousTempo;
 }
 
 void MidiFileRenderer::prepareChunk(int startSample)
 {
 	// The export ignores the host tempo, so the tempo map has to replace the internal one
-	dynamic_cast<GlobalSettingManager*>(getMainController())->globalBPM = sequence.getTempoAt(startSample);
+	settings.globalBPM = sequence.getTempoAt(startSample);
 }
 
 void MidiFileRenderer::callUpdateCallback(bool isFinished, double /*progress*/)
@@ -327,7 +360,8 @@ Result MidiFileRenderer::writeFile() const
 			return Result::fail("Can't write to " + targetFile.getFullPathName());
 
 		WavAudioFormat format;
-		std::unique_ptr<AudioFormatWriter> writer(format.createWriterFor(fos.get(), sampleRate, (unsigned int)numChannels, 24, {}, 0));
+		std::unique_ptr<AudioFormatWriter> writer(format.createWriterFor(fos.get(), sampleRate,
+																		 (unsigned int)numChannels, 24, {}, 0));
 
 		if (writer == nullptr)
 			return Result::fail("Can't create a WAV file with a sample rate of " + String(sampleRate));
