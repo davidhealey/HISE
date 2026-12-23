@@ -37,7 +37,7 @@
 
 namespace hise { using namespace juce;
 
-/** Loads the plugin without an interface or audio device, renders a MIDI file and quits the app.
+/** Loads the plugin without an interface or audio device, renders a MIDI file or lists the presets and quits the app.
 
 	The audio callback starts after everything is loaded. Until then the KillStateHandler executes all
 	loading functions directly on the message thread, so it can't access modules or script components
@@ -81,6 +81,7 @@ private:
 	Result performStep();
 	Result loadLibrary();
 	Result loadPreset();
+	void listPresets();
 	void startAudio();
 	void startRendering();
 
@@ -88,6 +89,9 @@ private:
 	void addError(const String& message);
 
 	MainController* getMainController();
+
+	/** The preset folder of the current library or of the app itself. */
+	File getPresetRoot();
 
 	const CommandLineRenderOptions options;
 

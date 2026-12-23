@@ -47,21 +47,48 @@ static bool parseNumber(const String& text, double min, double max, double& valu
 	value = text.getDoubleValue();
 	return value >= min && value <= max;
 }
+
+static Array<File> getPresetFiles(const File& presetRoot)
+{
+	auto files = presetRoot.findChildFiles(File::findFiles, true, "*.preset");
+	files.sort();
+	return files;
 }
 
-bool CommandLineRenderOptions::isRenderCommand(const StringArray& args)
+static String getPresetPath(const File& presetRoot, const File& presetFile)
 {
-	return args.contains("--render");
+	return presetFile.getRelativePathFrom(presetRoot).replaceCharacter('\\', '/').dropLastCharacters(7);
+}
+}
+
+CommandLineRenderOptions::Command CommandLineRenderOptions::getCommand(const StringArray& args)
+{
+	if (args.contains("--help") || args.contains("-h"))
+		return Command::Help;
+
+	if (args.contains("--list-presets"))
+		return Command::ListPresets;
+
+	if (args.contains("--render"))
+		return Command::Render;
+
+	return Command::None;
 }
 
 String CommandLineRenderOptions::getUsage(const String& appName)
 {
 	String s;
 
-	s << "Usage: " << appName << " --render --midi FILE --wav FILE [OPTIONS]\n\n";
-	s << "Renders a MIDI file to a WAV file without opening the interface.\n\n";
-	s << "  --library NAME      the library to load\n";
-	s << "  --preset NAME       the user preset to load\n";
+	s << "Usage: " << appName << " --render --midi FILE --wav FILE [OPTIONS]\n";
+	s << "       " << appName << " --list-presets [--library NAME]\n";
+	s << "       " << appName << " --help\n\n";
+	s << "Commands:\n";
+	s << "  --render            render a MIDI file to a WAV file without opening the interface\n";
+	s << "  --list-presets      print the presets of the library, one per line\n";
+	s << "  --help, -h          print this text\n\n";
+	s << "Options:\n";
+	s << "  --library NAME      the library to load, required if the app is a player for libraries\n";
+	s << "  --preset NAME       the user preset to load, either its name or its path from --list-presets\n";
 	s << "  --midi FILE         the MIDI file to render\n";
 	s << "  --wav FILE          the output file, replaced if it exists\n";
 	s << "  --tail SECONDS      the time to render after the end of the MIDI file (default 2)\n";
@@ -74,7 +101,15 @@ String CommandLineRenderOptions::getUsage(const String& appName)
 Result CommandLineRenderOptions::parse(const StringArray& args, const File& workingDirectory,
 									   CommandLineRenderOptions& options)
 {
-	const StringArray names = { "--library", "--preset", "--midi", "--wav", "--tail", "--sample-rate", "--block-size" };
+	options.command = getCommand(args);
+
+	const bool isList = options.command == Command::ListPresets;
+	const String commandName = isList ? "--list-presets" : "--render";
+
+	StringArray names = { "--library" };
+
+	if (!isList)
+		names.addArray({ "--preset", "--midi", "--wav", "--tail", "--sample-rate", "--block-size" });
 
 	StringPairArray values(false);
 
@@ -82,11 +117,11 @@ Result CommandLineRenderOptions::parse(const StringArray& args, const File& work
 	{
 		auto name = args[i];
 
-		if (name == "--render")
+		if (name == commandName)
 			continue;
 
 		if (!names.contains(name))
-			return Result::fail("Unknown argument: " + name);
+			return Result::fail(isList ? (name + " can't be used with --list-presets") : ("Unknown argument: " + name));
 
 		if (values.containsKey(name))
 			return Result::fail(name + " is used more than once");
@@ -97,13 +132,17 @@ Result CommandLineRenderOptions::parse(const StringArray& args, const File& work
 		values.set(name, args[++i]);
 	}
 
+	options.library = values["--library"];
+
+	if (isList)
+		return Result::ok();
+
 	for (auto required : { "--midi", "--wav" })
 	{
 		if (!values.containsKey(required))
 			return Result::fail(String(required) + " is missing");
 	}
 
-	options.library = values["--library"];
 	options.preset = values["--preset"];
 	options.midiFile = workingDirectory.getChildFile(values["--midi"]);
 	options.wavFile = workingDirectory.getChildFile(values["--wav"]);
@@ -157,15 +196,12 @@ Result CommandLineRenderOptions::findPreset(const File& presetRoot, const String
 	if (cleanName.endsWithIgnoreCase(".preset"))
 		cleanName = cleanName.dropLastCharacters(7);
 
-	auto allPresets = presetRoot.findChildFiles(File::findFiles, true, "*.preset");
-	allPresets.sort();
-
 	Array<File> matches;
 	StringArray matchingPaths;
 
-	for (const auto& f : allPresets)
+	for (const auto& f : CommandLineRenderHelpers::getPresetFiles(presetRoot))
 	{
-		auto path = f.getRelativePathFrom(presetRoot).replaceCharacter('\\', '/').dropLastCharacters(7);
+		auto path = CommandLineRenderHelpers::getPresetPath(presetRoot, f);
 
 		if (path.equalsIgnoreCase(cleanName))
 		{
@@ -191,6 +227,16 @@ Result CommandLineRenderOptions::findPreset(const File& presetRoot, const String
 
 	presetFile = matches.getFirst();
 	return Result::ok();
+}
+
+StringArray CommandLineRenderOptions::getPresetPaths(const File& presetRoot)
+{
+	StringArray paths;
+
+	for (const auto& f : CommandLineRenderHelpers::getPresetFiles(presetRoot))
+		paths.add(CommandLineRenderHelpers::getPresetPath(presetRoot, f));
+
+	return paths;
 }
 
 Result MidiRenderSequence::load(const File& midiFile, double sampleRate, MidiRenderSequence& sequence)

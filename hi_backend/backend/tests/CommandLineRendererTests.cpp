@@ -50,9 +50,10 @@ public:
 		root = File::getSpecialLocation(File::tempDirectory).getNonexistentChildFile("hise_command_line_renderer", "");
 		root.createDirectory();
 
-		testRenderCommand();
+		testCommands();
 		testValidArguments();
 		testInvalidArguments();
+		testListArguments();
 		testPresetLookup();
 		testTempoMap();
 		testTracksAreMerged();
@@ -103,17 +104,44 @@ private:
 		expect(r.getErrorMessage().contains(expectedText), "Wrong message: " + r.getErrorMessage());
 	}
 
-	/** Setup: Argument lists with and without the render flag
+	/** Setup: Argument lists with and without a command
 	 *  Scenario: The app checks which mode to start in
-	 *  Expected: Only the exact flag starts the render mode
+	 *  Expected: Only the exact flags start a command and the help is preferred over the other commands
 	 */
-	void testRenderCommand()
+	void testCommands()
 	{
-		beginTest("Render command detection");
+		beginTest("Command detection");
 
-		expect(CommandLineRenderOptions::isRenderCommand({ "--render", "--midi", "a.mid" }));
-		expect(!CommandLineRenderOptions::isRenderCommand({}));
-		expect(!CommandLineRenderOptions::isRenderCommand({ "song--render.mid" }));
+		using Command = CommandLineRenderOptions::Command;
+
+		expect(CommandLineRenderOptions::getCommand({ "--render", "--midi", "a.mid" }) == Command::Render);
+		expect(CommandLineRenderOptions::getCommand({ "--list-presets" }) == Command::ListPresets);
+		expect(CommandLineRenderOptions::getCommand({ "--render", "--help" }) == Command::Help);
+		expect(CommandLineRenderOptions::getCommand({ "-h" }) == Command::Help);
+		expect(CommandLineRenderOptions::getCommand({}) == Command::None);
+		expect(CommandLineRenderOptions::getCommand({ "song--render.mid" }) == Command::None);
+	}
+
+	/** Setup: Argument lists for listing the presets
+	 *  Scenario: The list command is parsed with and without options
+	 *  Expected: Only the library is accepted and no files are required
+	 */
+	void testListArguments()
+	{
+		beginTest("List arguments");
+
+		CommandLineRenderOptions options;
+		auto r = CommandLineRenderOptions::parse({ "--list-presets", "--library", "Bell and Bone" }, root, options);
+
+		expect(r.wasOk(), r.getErrorMessage());
+		expect(options.command == CommandLineRenderOptions::Command::ListPresets);
+		expectEquals(options.library, String("Bell and Bone"));
+
+		expect(CommandLineRenderOptions::parse({ "--list-presets" }, root, options).wasOk());
+
+		expectParseError({ "--list-presets", "--library" }, "--library needs a value");
+		expectParseError({ "--list-presets", "--render" }, "--render can't be used with --list-presets");
+		expectParseError({ "--list-presets", "--preset", "Soft" }, "--preset can't be used with --list-presets");
 	}
 
 	/** Setup: A folder with a MIDI file
@@ -196,8 +224,8 @@ private:
 	}
 
 	/** Setup: Two banks that share a preset name
-	 *  Scenario: Presets are looked up by name and by relative path
-	 *  Expected: Unique names and paths are found, ambiguous and unknown names fail
+	 *  Scenario: Presets are looked up by name and by relative path, then listed
+	 *  Expected: Unique names, paths and all listed entries are found, ambiguous and unknown names fail
 	 */
 	void testPresetLookup()
 	{
@@ -224,6 +252,14 @@ private:
 		expect(ambiguous.getErrorMessage().contains("Bank/A/Soft, Bank/B/Soft"), ambiguous.getErrorMessage());
 
 		expect(CommandLineRenderOptions::findPreset(presets, "Nope", f).failed());
+
+		auto paths = CommandLineRenderOptions::getPresetPaths(presets);
+		expectEquals(paths.joinIntoString(", "), String("Bank/A/Loud, Bank/A/Soft, Bank/B/Soft"));
+
+		for (const auto& p : paths)
+			expect(CommandLineRenderOptions::findPreset(presets, p, f).wasOk(), p);
+
+		expect(CommandLineRenderOptions::getPresetPaths(root.getChildFile("missing")).isEmpty());
 	}
 
 	/** Setup: A tempo track with 120 BPM that changes to 60 BPM after two quarters

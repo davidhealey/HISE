@@ -649,9 +649,19 @@ const String FrontendStandaloneApplication::getApplicationVersion()
 void FrontendStandaloneApplication::initialise(const String& /*commandLine*/)
 {
 #if HISE_INCLUDE_COMMAND_LINE_RENDERER
-	auto args = getCommandLineParameterArray();
+	using Command = CommandLineRenderOptions::Command;
 
-	if (CommandLineRenderOptions::isRenderCommand(args))
+	auto args = getCommandLineParameterArray();
+	auto command = CommandLineRenderOptions::getCommand(args);
+
+	if (command == Command::Help)
+	{
+		std::cout << CommandLineRenderOptions::getUsage(getApplicationName()) << std::flush;
+		quit();
+		return;
+	}
+
+	if (command != Command::None)
 	{
 		CommandLineRenderOptions options;
 		auto r = CommandLineRenderOptions::parse(args, File::getCurrentWorkingDirectory(), options);
