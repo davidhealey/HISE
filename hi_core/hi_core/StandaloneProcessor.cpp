@@ -185,7 +185,7 @@ AudioDeviceDialog::~AudioDeviceDialog()
 }
 
 
-StandaloneProcessor::StandaloneProcessor(bool openAudioDevice)
+StandaloneProcessor::StandaloneProcessor(DeviceMode mode)
 {
 	LOG_START("Creating Device Manager");
 
@@ -215,7 +215,7 @@ StandaloneProcessor::StandaloneProcessor(bool openAudioDevice)
 
 	wrappedProcessor = createProcessor();
 
-	if (!openAudioDevice)
+	if (mode == DeviceMode::NoDevice)
 		return;
 
 

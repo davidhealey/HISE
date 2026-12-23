@@ -903,7 +903,7 @@ protected:
 
 	virtual void callUpdateCallback(bool isFinished, double progress) = 0;
 
-	/** Override this if you need to change something before the chunk at the given position is rendered. */
+	/** Called on the export thread before the chunk at the given position is rendered. */
 	virtual void prepareChunk(int /*startSample*/) {}
 
 	/** Call this after creating the Event buffer content and it will prepare all internal buffers. */

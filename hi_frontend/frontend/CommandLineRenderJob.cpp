@@ -59,6 +59,7 @@ public:
 		while (!threadShouldExit())
 		{
 			{
+				// This replaces the host, so it has to use the same lock as the AudioProcessorPlayer
 				const ScopedLock sl(processor.getCallbackLock());
 
 				buffer.clear();
@@ -92,7 +93,7 @@ CommandLineRenderJob::CommandLineRenderJob(const CommandLineRenderOptions& optio
 
 	PresetHandler::setPrintMessages(true);
 
-	processor = std::make_unique<StandaloneProcessor>(false);
+	processor = std::make_unique<StandaloneProcessor>(StandaloneProcessor::DeviceMode::NoDevice);
 
 	getMainController()->getExpansionHandler().addListener(this);
 	getMainController()->addOverlayListener(this);
@@ -136,7 +137,9 @@ MainController* CommandLineRenderJob::getMainController()
 
 void CommandLineRenderJob::logMessage(const String& message, bool /*isCritical*/)
 {
-	addError(message);
+	// Other broken libraries are reported until the requested one is loaded
+	if (nextStep.load() != Step::LoadLibrary)
+		addError(message);
 }
 
 void CommandLineRenderJob::overlayMessageSent(int state, const String& message)
@@ -144,7 +147,10 @@ void CommandLineRenderJob::overlayMessageSent(int state, const String& message)
 	if (state == OverlayMessageBroadcaster::CustomInformation)
 		return;
 
-	addError(message.isNotEmpty() ? message : getMainController()->getOverlayTextMessage((OverlayMessageBroadcaster::State)state));
+	if (message.isNotEmpty())
+		addError(message);
+	else
+		addError(getMainController()->getOverlayTextMessage((OverlayMessageBroadcaster::State)state));
 }
 
 void CommandLineRenderJob::addError(const String& message)
@@ -183,6 +189,13 @@ void CommandLineRenderJob::timerCallback()
 	{
 		// A script can start another loading job from an async callback, so make sure it has settled
 		numIdleCallbacks = isLoading() ? 0 : (numIdleCallbacks + 1);
+
+		if (nextStep == Step::StartRendering && Time::getMillisecondCounter() - audioStartTime > 10000)
+		{
+			stopTimer();
+			quitWithError("The audio engine did not start. Check that the product is activated.");
+			return;
+		}
 
 		if (numIdleCallbacks < 5)
 			return;
@@ -286,16 +299,24 @@ Result CommandLineRenderJob::loadPreset()
 
 	auto xml = XmlDocument::parse(presetFile);
 
-	if (xml == nullptr || !ValueTree::fromXml(*xml).isValid())
+	if (xml == nullptr || !xml->hasTagName("Preset"))
 		return Result::fail("The preset " + presetFile.getFullPathName() + " can't be read");
 
-	getMainController()->getUserPresetHandler().loadUserPreset(presetFile, false);
+	auto& presetHandler = getMainController()->getUserPresetHandler();
+	presetHandler.loadUserPreset(presetFile, false);
+
+	// A script can reject a preset without an error message
+	if (presetHandler.getCurrentlyLoadedFile() != presetFile)
+		return Result::fail("The preset " + options.preset + " was rejected by the library");
+
 	return Result::ok();
 }
 
 void CommandLineRenderJob::startAudio()
 {
-	audioThread = std::make_unique<SilentAudioThread>(*processor->getCurrentProcessor(), options.sampleRate, options.blockSize);
+	audioStartTime = Time::getMillisecondCounter();
+	audioThread = std::make_unique<SilentAudioThread>(*processor->getCurrentProcessor(),
+													  options.sampleRate, options.blockSize);
 }
 
 void CommandLineRenderJob::startRendering()

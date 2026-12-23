@@ -706,13 +706,19 @@ void PresetHandler::setPrintMessages(bool shouldPrintMessages)
 	printMessagesInsteadOfWindow.store(shouldPrintMessages);
 }
 
+static bool printMessageIfEnabled(const String& title, const String& message)
+{
+	if (!printMessagesInsteadOfWindow.load())
+		return false;
+
+	std::cerr << title << ": " << message << std::endl;
+	return true;
+}
+
 bool PresetHandler::showYesNoWindow(const String &title, const String &message, PresetHandler::IconType type)
 {
-	if (printMessagesInsteadOfWindow.load())
-	{
-		std::cerr << title << ": " << message << std::endl;
+	if (printMessageIfEnabled(title, message))
 		return false;
-	}
 
 #if HISE_HEADLESS
 		return true;
@@ -766,11 +772,8 @@ bool PresetHandler::showYesNoWindowIfMessageThread(const String &title, const St
 
 void PresetHandler::showMessageWindow(const String &title, const String &message, PresetHandler::IconType type)
 {
-	if (printMessagesInsteadOfWindow.load())
-	{
-		std::cerr << title << ": " << message << std::endl;
+	if (printMessageIfEnabled(title, message))
 		return;
-	}
 
 #if HISE_HEADLESS
 	return;

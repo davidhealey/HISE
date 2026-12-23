@@ -73,6 +73,9 @@ struct MidiRenderSequence
 
 	double getTempoAt(int samplePosition) const;
 
+	/** Moves events to the next block if there are too many in one block. Keeps their order. */
+	void limitEventsPerBlock(int blockSize, int maxEventsPerBlock);
+
 	Array<HiseEvent> events;
 	Array<TempoChange> tempoChanges;
 	int numSamples = 0;
@@ -98,7 +101,8 @@ private:
 
 	Result writeFile() const;
 
-	const MidiRenderSequence sequence;
+	GlobalSettingManager& settings;
+	MidiRenderSequence sequence;
 	const File targetFile;
 	const double sampleRate;
 

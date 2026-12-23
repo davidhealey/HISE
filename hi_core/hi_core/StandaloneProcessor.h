@@ -192,8 +192,13 @@ public:
 
 	
 
-	/** If openAudioDevice is false, the caller has to prepare the processor and drive its audio callback. */
-	StandaloneProcessor(bool openAudioDevice=true);
+	enum class DeviceMode
+	{
+		OpenDevice,
+		NoDevice ///< the caller has to prepare the processor and drive its audio callback
+	};
+
+	StandaloneProcessor(DeviceMode mode=DeviceMode::OpenDevice);
 
 	~StandaloneProcessor();
 
