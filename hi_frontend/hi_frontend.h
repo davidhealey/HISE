@@ -58,6 +58,7 @@ END_JUCE_MODULE_DECLARATION
 #define USE_FRONTEND 1
 #endif
 
+#include "frontend/CommandLineRenderJob.h"
 #include "frontend/FrontEndProcessor.h"
 #include "frontend/FrontendProcessorEditor.h"
 

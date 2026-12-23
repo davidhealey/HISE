@@ -714,6 +714,9 @@ public:
 	/** Opens a message box (HI Style) */
 	static void showMessageWindow(const String &title, const String &message, IconType icon=IconType::Info);
 
+	/** Prints all messages to the error output instead of opening a window and answers all questions with no. */
+	static void setPrintMessages(bool shouldPrintMessages);
+
 
 	/** Checks if an child processor has a already taken name. If silentMode is false, it will display a message box at the end. */
 	static void checkProcessorIdsForDuplicates(Processor *rootProcessor, bool silentMode=true);

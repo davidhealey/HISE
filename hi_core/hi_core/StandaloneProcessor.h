@@ -192,7 +192,8 @@ public:
 
 	
 
-	StandaloneProcessor();
+	/** If openAudioDevice is false, the caller has to prepare the processor and drive its audio callback. */
+	StandaloneProcessor(bool openAudioDevice=true);
 
 	~StandaloneProcessor();
 

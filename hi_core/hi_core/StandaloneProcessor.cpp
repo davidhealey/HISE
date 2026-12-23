@@ -185,7 +185,7 @@ AudioDeviceDialog::~AudioDeviceDialog()
 }
 
 
-StandaloneProcessor::StandaloneProcessor()
+StandaloneProcessor::StandaloneProcessor(bool openAudioDevice)
 {
 	LOG_START("Creating Device Manager");
 
@@ -214,6 +214,9 @@ StandaloneProcessor::StandaloneProcessor()
 
 
 	wrappedProcessor = createProcessor();
+
+	if (!openAudioDevice)
+		return;
 
 
 	ScopedPointer<XmlElement> xml = AudioProcessorDriver::getSettings();

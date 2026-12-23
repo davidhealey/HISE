@@ -292,9 +292,16 @@ public:
 	bool moreThanOneInstanceAllowed() override       { return true; }
 
 
-	void initialise(const String& /*commandLine*/) override { mainWindow = new MainWindow(getApplicationName()); }
+	void initialise(const String& commandLine) override;
 	void shutdown() override 
 	{
+#if HISE_INCLUDE_COMMAND_LINE_RENDERER
+		renderJob = nullptr;
+
+		if (mainWindow == nullptr)
+			return;
+#endif
+
 #if JUCE_WINDOWS
 		mainWindow->closeButtonPressed();
 #else
@@ -381,6 +388,10 @@ public:
 private:
 
 	ScopedPointer<MainWindow> mainWindow;
+
+#if HISE_INCLUDE_COMMAND_LINE_RENDERER
+	std::unique_ptr<CommandLineRenderJob> renderJob;
+#endif
 };
 
 struct ScopedAnalyser

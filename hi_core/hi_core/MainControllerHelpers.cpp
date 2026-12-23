@@ -1654,7 +1654,7 @@ void AudioRendererBase::initAfterFillingEventBuffer()
 			thisNumThrowAway = jlimit(12, NumThrowAwayBuffers, numBuffersTill80Ms);
 
 			auto& lb = *eventBuffers.getLast();
-			numSamplesToRender = (int)lb.getEvent(lb.getNumUsed() - 1).getTimeStamp();
+			numSamplesToRender = (int)lb.getEvent(lb.getNumUsed() - 1).getTimeStamp() + numTailSamples;
 
 			// we'll trim it later
 			numActualSamples = numSamplesToRender;
@@ -1750,6 +1750,8 @@ bool AudioRendererBase::renderAudio()
 				return false;
 
 			int numThisTime = jmin<int>(bufferSize, numTodo);
+
+			prepareChunk(pos);
 
 			AudioSampleBuffer ab = getChunk(pos, numThisTime);
 			MidiBuffer mb;

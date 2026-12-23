@@ -37,5 +37,6 @@
 
 #include "hi_frontend.h"
 
+#include "frontend/CommandLineRenderJob.cpp"
 #include "frontend/FrontEndProcessor.cpp"
 #include "frontend/FrontendProcessorEditor.cpp"
