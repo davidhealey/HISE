@@ -37,11 +37,19 @@
 
 namespace hise { using namespace juce;
 
-/** The options for rendering a MIDI file from the command line of an exported standalone app. */
+/** The options for using an exported standalone app from the command line. */
 struct CommandLineRenderOptions
 {
-	/** Checks whether the app should render a file instead of opening its interface. */
-	static bool isRenderCommand(const StringArray& args);
+	enum class Command
+	{
+		None, ///< opens the interface
+		Help,
+		ListPresets,
+		Render
+	};
+
+	/** Checks whether the app should run a command instead of opening its interface. */
+	static Command getCommand(const StringArray& args);
 
 	/** Parses and validates the arguments. Relative paths are resolved against the working directory. */
 	static Result parse(const StringArray& args, const File& workingDirectory, CommandLineRenderOptions& options);
@@ -51,6 +59,10 @@ struct CommandLineRenderOptions
 	/** Finds a preset by its name or by its path relative to the root folder. */
 	static Result findPreset(const File& presetRoot, const String& name, File& presetFile);
 
+	/** Returns the sorted paths of all presets relative to the root folder, in the format that findPreset() accepts. */
+	static StringArray getPresetPaths(const File& presetRoot);
+
+	Command command = Command::Render;
 	String library;
 	String preset;
 	File midiFile;

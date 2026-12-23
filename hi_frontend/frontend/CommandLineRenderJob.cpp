@@ -82,13 +82,16 @@ private:
 CommandLineRenderJob::CommandLineRenderJob(const CommandLineRenderOptions& options_):
 	options(options_)
 {
-	// Checked before loading a library, which can take a while
-	auto midiResult = MidiRenderSequence::load(options.midiFile, options.sampleRate, sequence);
-
-	if (midiResult.failed())
+	if (options.command == CommandLineRenderOptions::Command::Render)
 	{
-		quitWithError(midiResult.getErrorMessage());
-		return;
+		// Checked before loading a library, which can take a while
+		auto midiResult = MidiRenderSequence::load(options.midiFile, options.sampleRate, sequence);
+
+		if (midiResult.failed())
+		{
+			quitWithError(midiResult.getErrorMessage());
+			return;
+		}
 	}
 
 	PresetHandler::setPrintMessages(true);
@@ -213,7 +216,6 @@ void CommandLineRenderJob::timerCallback()
 	else if (nextStep == Step::Done)
 	{
 		stopTimer();
-		std::cout << "Rendered " << options.wavFile.getFullPathName() << std::endl;
 		JUCEApplication::quit();
 	}
 }
@@ -226,6 +228,14 @@ Result CommandLineRenderJob::performStep()
 		nextStep = Step::LoadPreset;
 		return loadLibrary();
 	case Step::LoadPreset:
+		// A library extracts its presets when it is loaded for the first time, so they can't be listed earlier
+		if (options.command == CommandLineRenderOptions::Command::ListPresets)
+		{
+			nextStep = Step::Done;
+			listPresets();
+			return Result::ok();
+		}
+
 		nextStep = Step::StartAudio;
 		return loadPreset();
 	case Step::StartAudio:
@@ -241,6 +251,10 @@ Result CommandLineRenderJob::performStep()
 			return Result::ok();
 
 		nextStep = Step::Done;
+
+		if (renderer->getResult().wasOk())
+			std::cout << "Rendered " << options.wavFile.getFullPathName() << std::endl;
+
 		return renderer->getResult();
 	case Step::Done:
 	default:
@@ -281,18 +295,32 @@ Result CommandLineRenderJob::loadLibrary()
 	return Result::ok();
 }
 
+File CommandLineRenderJob::getPresetRoot()
+{
+	if (auto e = getMainController()->getExpansionHandler().getCurrentExpansion())
+		return e->getSubDirectory(FileHandlerBase::UserPresets);
+
+	return FrontendHandler::getUserPresetDirectory();
+}
+
+void CommandLineRenderJob::listPresets()
+{
+	auto paths = CommandLineRenderOptions::getPresetPaths(getPresetRoot());
+
+	for (const auto& p : paths)
+		std::cout << p << std::endl;
+
+	if (paths.isEmpty())
+		std::cerr << "There are no presets." << std::endl;
+}
+
 Result CommandLineRenderJob::loadPreset()
 {
 	if (options.preset.isEmpty())
 		return Result::ok();
 
-	auto root = FrontendHandler::getUserPresetDirectory();
-
-	if (auto e = getMainController()->getExpansionHandler().getCurrentExpansion())
-		root = e->getSubDirectory(FileHandlerBase::UserPresets);
-
 	File presetFile;
-	auto r = CommandLineRenderOptions::findPreset(root, options.preset, presetFile);
+	auto r = CommandLineRenderOptions::findPreset(getPresetRoot(), options.preset, presetFile);
 
 	if (r.failed())
 		return r;
