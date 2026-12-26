@@ -1282,6 +1282,7 @@ struct ScriptingApi::Engine::Wrapper
 	API_METHOD_WRAPPER_0(Engine, getExtraDefinitionsInBackend);
 	API_METHOD_WRAPPER_0(Engine, loadAudioFilesIntoPool);
 	API_VOID_METHOD_WRAPPER_1(Engine, loadImageIntoPool);
+	API_METHOD_WRAPPER_1(Engine, imageExists);
 	API_VOID_METHOD_WRAPPER_0(Engine, clearMidiFilePool);
 	API_VOID_METHOD_WRAPPER_0(Engine, clearSampleMapPool);
 	API_METHOD_WRAPPER_2(Engine, getSampleFilesFromDirectory);
@@ -1439,6 +1440,7 @@ parentMidiProcessor(dynamic_cast<ScriptBaseMidiProcessor*>(p))
 	ADD_API_METHOD_2(getSampleFilesFromDirectory);
 	ADD_API_METHOD_0(rebuildCachedPools);
 	ADD_API_METHOD_1(loadImageIntoPool);
+	ADD_API_METHOD_1(imageExists);
 	ADD_API_METHOD_1(createDspNetwork);
 	ADD_API_METHOD_0(createTransportHandler);
 	ADD_API_METHOD_0(createErrorHandler);
@@ -3463,6 +3465,28 @@ void ScriptingApi::Engine::loadImageIntoPool(const String& id)
 	ignoreUnused(id);
 
 #endif
+}
+
+bool ScriptingApi::Engine::imageExists(String imageReference)
+{
+	auto mc = getScriptProcessor()->getMainController_();
+
+	PoolReference ref(mc, imageReference, FileHandlerBase::Images);
+
+	if (!ref.isValid())
+		return false;
+
+	if (ref.isEmbeddedReference())
+	{
+		auto pool = mc->getCurrentImagePool();
+
+		if (auto e = mc->getExpansionHandler().getExpansionForWildcardReference(ref.getReferenceString()))
+			pool = &e->pool->getImagePool();
+
+		return pool->getDataProvider()->getListOfAllEmbeddedReferences().contains(ref);
+	}
+
+	return ref.getFile().existsAsFile();
 }
 
 void ScriptingApi::Engine::clearSampleMapPool()
